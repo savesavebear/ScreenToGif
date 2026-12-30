@@ -172,7 +172,7 @@ public partial class ExportPanel : UserControl, IPanel
         _searchTimer.Tick += SearchTimer_Tick;
 
         _numberTimer = new DispatcherTimer(DispatcherPriority.Background);
-        _numberTimer.Interval = TimeSpan.FromSeconds(4);
+        _numberTimer.Interval = TimeSpan.FromSeconds(2);
         _numberTimer.Tick += NumberTimer_Tick;
 
         #endregion
