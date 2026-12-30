@@ -19,6 +19,11 @@ namespace ScreenToGif.Model;
 public class ProjectInfo
 {
     /// <summary>
+    /// Set after a new screen recording, to remove the identical frames at the start.
+    /// </summary>
+    public bool TrimStaticStart { get; set; }
+
+    /// <summary>
     /// The relative path of initial destination of this project.
     /// </summary>
     [DataMember(Name = "Relative", Order = 0)]

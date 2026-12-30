@@ -42,6 +42,7 @@ namespace ScreenToGif.UserControls;
 public partial class ExportPanel : UserControl, IPanel
 {
     private readonly DispatcherTimer _searchTimer;
+    private readonly DispatcherTimer _numberTimer;
 
     #region Dependency Properties
 
@@ -169,6 +170,10 @@ public partial class ExportPanel : UserControl, IPanel
         _searchTimer = new DispatcherTimer(DispatcherPriority.Background);
         _searchTimer.Interval = TimeSpan.FromMilliseconds(500);
         _searchTimer.Tick += SearchTimer_Tick;
+
+        _numberTimer = new DispatcherTimer(DispatcherPriority.Background);
+        _numberTimer.Interval = TimeSpan.FromSeconds(4);
+        _numberTimer.Tick += NumberTimer_Tick;
 
         #endregion
 
@@ -1595,6 +1600,7 @@ public partial class ExportPanel : UserControl, IPanel
             return;
 
         _searchTimer?.Stop();
+        _numberTimer?.Stop();
 
         //If no file will be saved, there's no need to verify.
         if (!preset.PickLocation || preset.CanExportMultipleFiles)
@@ -1605,6 +1611,53 @@ public partial class ExportPanel : UserControl, IPanel
         }
 
         _searchTimer?.Start();
+        _numberTimer?.Start();
+    }
+
+    /// <summary>
+    /// Appends the next free number to the filename, if files with the same name already exist.
+    /// </summary>
+    private void NumberTimer_Tick(object sender, EventArgs e)
+    {
+        _numberTimer.Stop();
+
+        var preset = CurrentPreset;
+        var name = preset?.OutputFilename?.Trim();
+
+        //Names that already end with a number are left untouched.
+        if (!IsLoaded || string.IsNullOrEmpty(name) || char.IsDigit(name[^1]))
+            return;
+
+        try
+        {
+            if (!Directory.Exists(preset.OutputFolder))
+                return;
+
+            var pattern = new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(name) + @"(?:\s*(\d{1,9}))?$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var last = 0;
+
+            foreach (var file in Directory.EnumerateFiles(preset.OutputFolder))
+            {
+                if (!string.Equals(Path.GetExtension(file), preset.Extension, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var match = pattern.Match(Path.GetFileNameWithoutExtension(file));
+
+                if (match.Success)
+                    last = Math.Max(last, match.Groups[1].Success ? int.Parse(match.Groups[1].Value) : 1);
+            }
+
+            if (last == 0)
+                return;
+
+            preset.OutputFilename = $"{name} {last + 1}";
+            FilenameTextBox.CaretIndex = FilenameTextBox.Text.Length;
+        }
+        catch (Exception ex)
+        {
+            LogWriter.Log(ex, "It was not possible to find the next file number");
+        }
     }
 
     private void SearchTimer_Tick(object sender, EventArgs e)

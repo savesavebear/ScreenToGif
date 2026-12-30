@@ -2175,12 +2175,27 @@ namespace ScreenToGif.Windows
             Cursor = Cursors.AppStarting;
 
             await Task.Run(() => Crop(rect));
+
+            //Resize automatically, so that the longer side is at most 500 pixels.
+            const int maxSide = 500;
+            var size = Project.Frames[0].Path.ScaledSize();
+            var longer = Math.Max(size.Width, size.Height);
+
+            if (longer > maxSide)
+            {
+                var width = Math.Max(1, (int)Math.Round(size.Width * maxSide / longer));
+                var height = Math.Max(1, (int)Math.Round(size.Height * maxSide / longer));
+                var dpi = Project.Frames[0].Path.DpiOf();
+
+                await Task.Run(() => Resize(width, height, dpi, BitmapScalingMode.HighQuality));
+            }
+
             await LoadSelectedStarter(0, Project.Frames.Count - 1);
 
             RemoveCropElements();
-            ClosePanel();
 
-            ShowHint("S.Hint.Crop");
+            //Open the "Save as" panel right away.
+            SaveAs_Executed(this, null);
         }
 
 
@@ -3426,6 +3441,53 @@ namespace ScreenToGif.Windows
             LoadCallback(result);
         }
 
+        /// <summary>
+        /// Keeps the first frame and removes the following ones that are pixel by pixel identical to it.
+        /// </summary>
+        private void RemoveStaticStart()
+        {
+            if (Project.Frames.Count < 2)
+                return;
+
+            try
+            {
+                var first = PixelsOf(Project.Frames[0].Path, out var width, out var height);
+                var count = 0;
+
+                while (count + 1 < Project.Frames.Count)
+                {
+                    var next = PixelsOf(Project.Frames[count + 1].Path, out var nextWidth, out var nextHeight);
+
+                    if (nextWidth != width || nextHeight != height || !first.AsSpan().SequenceEqual(next))
+                        break;
+
+                    count++;
+                }
+
+                if (count == 0)
+                    return;
+
+                Project.Frames.RemoveRange(1, count);
+                Project.Persist();
+            }
+            catch (Exception ex)
+            {
+                LogWriter.Log(ex, "It was not possible to remove the static frames at the start");
+            }
+        }
+
+        private static byte[] PixelsOf(string path, out int width, out int height)
+        {
+            var source = new FormatConvertedBitmap(path.SourceFrom(), PixelFormats.Bgra32, null, 0);
+            width = source.PixelWidth;
+            height = source.PixelHeight;
+
+            var pixels = new byte[width * height * 4];
+            source.CopyPixels(pixels, width * 4, 0);
+
+            return pixels;
+        }
+
         private bool Load()
         {
             try
@@ -3526,6 +3588,12 @@ namespace ScreenToGif.Windows
                 //Remove the corrupted frames.
                 foreach (var frame in corruptedList)
                     Project.Frames.Remove(frame);
+
+                if (Project.TrimStaticStart)
+                {
+                    RemoveStaticStart();
+                    Project.TrimStaticStart = false;
+                }
 
                 if (Project.Frames.Count == 0)
                 {

@@ -150,6 +150,8 @@ internal class ApplicationViewModel : ApplicationBaseViewModel
 
                             if (window?.Project != null && window.Project.Any)
                             {
+                                window.Project.TrimStaticStart = true;
+
                                 if (editor == null)
                                 {
                                     ShowEditor(window.Project);
@@ -183,6 +185,8 @@ internal class ApplicationViewModel : ApplicationBaseViewModel
 
                         if (window?.Project != null && window.Project.Any)
                         {
+                            window.Project.TrimStaticStart = true;
+
                             if (editor == null)
                             {
                                 ShowEditor(window.Project);
