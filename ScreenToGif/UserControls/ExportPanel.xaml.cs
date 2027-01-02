@@ -1707,6 +1707,35 @@ public partial class ExportPanel : UserControl, IPanel
         }
     }
 
+    private void SearchTimer_Tick(object sender, EventArgs e)
+    {
+        if (!IsLoaded)
+            return;
+
+        _searchTimer.Stop();
+
+        var preset = CurrentPreset;
+
+        if (preset == null)
+            return;
+
+        try
+        {
+            //Check if there's a file with the same path.
+            var exists = File.Exists(Path.Combine(preset.OutputFolder, PathHelper.ReplaceRegexInName(preset.OutputFilename) + preset.Extension));
+
+            FileExistsGrid.Visibility = exists ? Visibility.Visible : Visibility.Collapsed;
+            RaiseValidationRemovedEvent(StatusReasons.FileAlreadyExists);
+        }
+        catch (Exception ex)
+        {
+            LogWriter.Log(ex, "Check if exists");
+
+            RaiseValidatedEvent("S.SaveAs.Warning.Filename.Invalid", StatusReasons.InvalidState, () => new ExceptionViewer(ex).Show());
+            FileExistsGrid.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void SaveType_Checked(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded)
