@@ -43,6 +43,7 @@ public partial class ExportPanel : UserControl, IPanel
 {
     private readonly DispatcherTimer _searchTimer;
     private readonly DispatcherTimer _numberTimer;
+    private string _suggestedFor;
 
     #region Dependency Properties
 
@@ -963,6 +964,8 @@ public partial class ExportPanel : UserControl, IPanel
 
         AdjustPresentation(type);
         LoadPresets(type, null, true);
+
+        Dispatcher.InvokeAsync(SuggestNextOnOpen, DispatcherPriority.Loaded);
     }
 
     private void TypeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1615,77 +1618,92 @@ public partial class ExportPanel : UserControl, IPanel
     }
 
     /// <summary>
-    /// Appends the next free number to the filename, if files with the same name already exist.
+    /// Completes the typed name using the existing files and appends the next number.
     /// </summary>
     private void NumberTimer_Tick(object sender, EventArgs e)
     {
         _numberTimer.Stop();
 
+        var typed = CurrentPreset?.OutputFilename?.Trim();
+
+        //Names with a number are left untouched. If the user removed a suggestion, it is not suggested again.
+        if (string.IsNullOrEmpty(typed) || typed.Length < 2 || char.IsDigit(typed[^1]) || typed == _suggestedFor)
+            return;
+
+        if (SuggestName(typed, true))
+        {
+            _suggestedFor = typed;
+
+            //The added part stays selected, so that it can be typed over.
+            FilenameTextBox.Select(typed.Length, Math.Max(0, FilenameTextBox.Text.Length - typed.Length));
+        }
+    }
+
+    /// <summary>
+    /// When the panel opens with the name of an existing file, moves to the next number.
+    /// </summary>
+    private void SuggestNextOnOpen()
+    {
         var preset = CurrentPreset;
         var name = preset?.OutputFilename?.Trim();
 
-        //Names that already end with a number are left untouched.
-        if (!IsLoaded || string.IsNullOrEmpty(name) || char.IsDigit(name[^1]))
+        if (string.IsNullOrEmpty(name) || !preset.PickLocation || preset.CanExportMultipleFiles)
             return;
+
+        if (!File.Exists(Path.Combine(preset.OutputFolder ?? "", name + preset.Extension)))
+            return;
+
+        var baseName = name.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9').TrimEnd();
+
+        if (baseName.Length > 0)
+            SuggestName(baseName, false);
+    }
+
+    private bool SuggestName(string typed, bool allowPrefix)
+    {
+        var preset = CurrentPreset;
+
+        if (!IsLoaded || preset == null)
+            return false;
 
         try
         {
             if (!Directory.Exists(preset.OutputFolder))
-                return;
+                return false;
 
-            var pattern = new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(name) + @"(?:\s*(\d{1,9}))?$",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            var last = 0;
+            var pattern = new System.Text.RegularExpressions.Regex(@"^(.*?)\s*(\d{1,9})?$");
 
-            foreach (var file in Directory.EnumerateFiles(preset.OutputFolder))
-            {
-                if (!string.Equals(Path.GetExtension(file), preset.Extension, StringComparison.OrdinalIgnoreCase))
-                    continue;
+            var files = Directory.EnumerateFiles(preset.OutputFolder)
+                .Where(w => string.Equals(Path.GetExtension(w), preset.Extension, StringComparison.OrdinalIgnoreCase))
+                .Select(s =>
+                {
+                    var match = pattern.Match(Path.GetFileNameWithoutExtension(s));
 
-                var match = pattern.Match(Path.GetFileNameWithoutExtension(file));
+                    return new
+                    {
+                        Name = match.Groups[1].Value,
+                        Number = match.Groups[2].Success ? int.Parse(match.Groups[2].Value) : 1,
+                        Date = File.GetLastWriteTimeUtc(s)
+                    };
+                })
+                .Where(w => allowPrefix ? w.Name.StartsWith(typed, StringComparison.OrdinalIgnoreCase) : w.Name.Equals(typed, StringComparison.OrdinalIgnoreCase))
+                .ToList();
 
-                if (match.Success)
-                    last = Math.Max(last, match.Groups[1].Success ? int.Parse(match.Groups[1].Value) : 1);
-            }
+            if (files.Count == 0)
+                return false;
 
-            if (last == 0)
-                return;
+            //An exact match wins, otherwise the most recently saved name is used.
+            var chosen = files.OrderByDescending(o => o.Name.Equals(typed, StringComparison.OrdinalIgnoreCase)).ThenByDescending(o => o.Date).First().Name;
+            var last = files.Where(w => w.Name.Equals(chosen, StringComparison.OrdinalIgnoreCase)).Max(m => m.Number);
 
-            preset.OutputFilename = $"{name} {last + 1}";
+            preset.OutputFilename = $"{chosen} {last + 1}";
             FilenameTextBox.CaretIndex = FilenameTextBox.Text.Length;
+            return true;
         }
         catch (Exception ex)
         {
             LogWriter.Log(ex, "It was not possible to find the next file number");
-        }
-    }
-
-    private void SearchTimer_Tick(object sender, EventArgs e)
-    {
-        if (!IsLoaded)
-            return;
-
-        _searchTimer.Stop();
-
-        var preset = CurrentPreset;
-
-        if (preset == null)
-            return;
-
-        try
-        {
-            //Check if there's a file with the same path.
-            var exists = File.Exists(Path.Combine(preset.OutputFolder, PathHelper.ReplaceRegexInName(preset.OutputFilename) + preset.Extension));
-
-            FileExistsGrid.Visibility = exists ? Visibility.Visible : Visibility.Collapsed;
-            RaiseValidationRemovedEvent(StatusReasons.FileAlreadyExists);
-        }
-        catch (Exception ex)
-        {
-            LogWriter.Log(ex, "Check if exists");
-
-            RaiseValidatedEvent("S.SaveAs.Warning.Filename.Invalid", StatusReasons.InvalidState, () => new ExceptionViewer(ex).Show());
-            FileExistsGrid.Visibility = Visibility.Collapsed;
+            return false;
         }
     }
 
